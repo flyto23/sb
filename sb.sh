@@ -658,6 +658,29 @@ wait_running() {
     return 1
 }
 
+wait_ports() {
+    local i
+    for ((i = 0; i < 10; i++)); do
+        if command -v ss >/dev/null 2>&1; then
+            ss -lun >/dev/null 2>&1 || return 0
+            if ss -lun 2>/dev/null | grep -q ":$HY2_PORT\$" &&
+                ss -ltn 2>/dev/null | grep -q ":$VLESS_PORT\$"; then
+                return 0
+            fi
+        elif command -v netstat >/dev/null 2>&1; then
+            netstat -lun >/dev/null 2>&1 || return 0
+            if netstat -lun 2>/dev/null | awk '{print $4}' | grep -q ":$HY2_PORT\$" &&
+                netstat -ltn 2>/dev/null | awk '{print $4}' | grep -q ":$VLESS_PORT\$"; then
+                return 0
+            fi
+        else
+            return 0
+        fi
+        sleep 1
+    done
+    return 1
+}
+
 install_service() {
     case $INIT in
     systemd)
@@ -715,8 +738,8 @@ svc_start() {
     systemd) systemctl start sb.service >/dev/null 2>&1 ;;
     openrc) rc-service sb start >/dev/null 2>&1 ;;
     esac
-    if ! wait_running; then
-        warn "sing-box 启动失败"
+    if ! wait_running || ! wait_ports; then
+        warn "sing-box 启动未就绪"
         [[ -f $SB_LOG/access.log ]] && tail -n 20 "$SB_LOG/access.log"
         [[ $INIT == systemd ]] && journalctl -u sb.service -n 20 --no-pager 2>/dev/null
         return 1
@@ -733,8 +756,8 @@ svc_restart() {
         svc_start
         return
     fi
-    if ! wait_running; then
-        warn "sing-box 重启失败"
+    if ! wait_running || ! wait_ports; then
+        warn "sing-box 重启未就绪"
         [[ -f $SB_LOG/access.log ]] && tail -n 20 "$SB_LOG/access.log"
         return 1
     fi
@@ -854,11 +877,12 @@ port_in_use() {
 change_port() {
     local var=$1 other=$2 v
     read -rp "新端口: " v
-    if [[ $v == "${!var}" ]]; then
-        ok "端口未改变"; pause; return
-    fi
     if ! valid_port "$v"; then
         warn "端口无效"; pause; return
+    fi
+    v=$((10#$v))
+    if [[ $v == "${!var}" ]]; then
+        ok "端口未改变"; pause; return
     fi
     if [[ $v == "$other" ]]; then
         warn "两个端口不能相同"; pause; return
