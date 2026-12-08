@@ -14,7 +14,7 @@
 需 root 运行。
 
 ```bash
-bash <(curl -fsSL -H "Accept: application/vnd.github.raw" "https://api.github.com/repos/flyto23/sb/contents/sb.sh?ref=main")
+bash <(curl -fsSL -H "Accept: application/vnd.github.raw" "https://api.github.com/repos/flyto23/sb/contents/sb.sh?ref=main" || curl -fsSL "https://raw.githubusercontent.com/flyto23/sb/main/sb.sh?v=$(date +%s)")
 ```
 
 Alpine 系统请先安装 bash：
@@ -34,7 +34,7 @@ sb
 如果已经安装旧版本，或 `sb` 仍指向旧命令，执行下面命令重新安装脚本本身（会保留现有端口和节点凭据）：
 
 ```bash
-bash <(curl -fsSL -H "Accept: application/vnd.github.raw" "https://api.github.com/repos/flyto23/sb/contents/sb.sh?ref=main") --install
+bash <(curl -fsSL -H "Accept: application/vnd.github.raw" "https://api.github.com/repos/flyto23/sb/contents/sb.sh?ref=main" || curl -fsSL "https://raw.githubusercontent.com/flyto23/sb/main/sb.sh?v=$(date +%s)") --install
 ```
 
 完成后执行：
