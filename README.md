@@ -3,8 +3,8 @@
 轻量级 sing-box 一键脚本，只保留 **Hysteria2** 与 **VLESS-REALITY** 两种协议，并内置 **Cloudflare Argo** 隧道管理。
 
 - 安装后自动生成 IPv4 / IPv6 节点
-- Hysteria2 固定端口 `55201`（UDP）
-- VLESS-REALITY 固定端口 `55202`（TCP）
+- Hysteria2 默认端口 `55201`（UDP）
+- VLESS-REALITY 默认端口 `55202`（TCP）
 - 输出分享链接、Clash YAML、Throne JSON
 - 全部文件集中在 `/etc/sb`
 - 只有 `sb` 一个快捷命令
@@ -12,7 +12,7 @@
 ## 一键安装
 
 ```bash
-bash <(curl -sL https://raw.githubusercontent.com/flyto23/sb/main/sb.sh)
+bash <(curl -fsSL https://raw.githubusercontent.com/flyto23/sb/main/sb.sh)
 ```
 
 Alpine 系统请先安装 bash：
@@ -114,3 +114,7 @@ Argo 是可选功能，不参与 Hysteria2 / VLESS-REALITY 节点生成。固定
 ## 免责声明
 
 本项目仅供学习、研究与安全测试使用。请遵守所在地法律法规及服务提供商条款。使用本项目产生的任何后果由使用者自行承担。
+
+## License
+
+GPL-3.0

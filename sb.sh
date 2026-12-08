@@ -152,10 +152,11 @@ latest_core_ver() {
 }
 
 install_core() {
-    local ver tmp url
+    local ver tmp url libc=""
     ver=$(latest_core_ver)
     tmp=$(mktemp -d) || err "mktemp 失败"
-    url="https://github.com/SagerNet/sing-box/releases/download/${ver}/sing-box-${ver#v}-linux-${ARCH}.tar.gz"
+    [[ $PM == apk ]] && libc="-musl"
+    url="https://github.com/SagerNet/sing-box/releases/download/${ver}/sing-box-${ver#v}-linux-${ARCH}${libc}.tar.gz"
     info "下载 sing-box ${ver} ..."
     if ! http_get "$url" "$tmp/core.tar.gz"; then
         rm -rf "$tmp"
@@ -197,7 +198,7 @@ install_self() {
         src=$tmp
     fi
     real=$(readlink -f "$SB_DIR/sb.sh" 2>/dev/null || echo "$SB_DIR/sb.sh")
-    if [[ $src != "$real" ]]; then
+    if [[ $src != "$real" && $src != "$SB_DIR/sb.sh" ]]; then
         cp -f "$src" "$SB_DIR/sb.sh" || err "写入脚本失败"
     fi
     chmod 755 "$SB_DIR/sb.sh"
@@ -575,7 +576,7 @@ EOF
 
 write_throne() {
     local tmp="$SB_THRONE.tmp"
-    local objs=() joined
+    local objs=() joined="" obj
     if [[ -n $IPV4 ]]; then
         objs+=("$(json_hy2 Hysteria2-V4 "$IPV4")")
         objs+=("$(json_vless VLESS-REALITY-V4 "$IPV4")")
@@ -584,7 +585,10 @@ write_throne() {
         objs+=("$(json_hy2 Hysteria2-V6 "$IPV6")")
         objs+=("$(json_vless VLESS-REALITY-V6 "$IPV6")")
     fi
-    joined=$(IFS=,; printf '%s' "${objs[*]}")
+    for obj in "${objs[@]}"; do
+        [[ -n $joined ]] && joined+=$',\n'
+        joined+=$obj
+    done
     printf '[\n%s\n]\n' "$joined" >"$tmp"
     mv -f "$tmp" "$SB_THRONE"
     chmod 600 "$SB_THRONE"
@@ -612,6 +616,15 @@ show_result() {
 # ---------------------------------------------------------------- 服务
 is_running() {
     pgrep -f "$SB_CORE run -c $SB_CONFIG" >/dev/null 2>&1
+}
+
+wait_running() {
+    local i
+    for ((i = 0; i < 5; i++)); do
+        is_running && return 0
+        sleep 1
+    done
+    return 1
 }
 
 install_service() {
@@ -671,20 +684,12 @@ svc_start() {
     systemd) systemctl start sb.service >/dev/null 2>&1 ;;
     openrc) rc-service sb start >/dev/null 2>&1 ;;
     esac
-    sleep 1
-    if ! is_running; then
+    if ! wait_running; then
         warn "sing-box 启动失败"
         [[ -f $SB_LOG/access.log ]] && tail -n 20 "$SB_LOG/access.log"
         [[ $INIT == systemd ]] && journalctl -u sb.service -n 20 --no-pager 2>/dev/null
         return 1
     fi
-}
-
-svc_stop() {
-    case $INIT in
-    systemd) systemctl stop sb.service >/dev/null 2>&1 ;;
-    openrc) rc-service sb stop >/dev/null 2>&1 ;;
-    esac
 }
 
 svc_restart() {
@@ -697,8 +702,7 @@ svc_restart() {
         svc_start
         return
     fi
-    sleep 1
-    if ! is_running; then
+    if ! wait_running; then
         warn "sing-box 重启失败"
         [[ -f $SB_LOG/access.log ]] && tail -n 20 "$SB_LOG/access.log"
         return 1
@@ -728,6 +732,7 @@ do_install() {
     if [[ -f $SB_META ]]; then
         load_meta
         refresh_ips || true
+        [[ -z $IPV4 && -z $IPV6 ]] && err "无法获取公网 IP，请检查网络"
         [[ -s $SB_KEY && -s $SB_CERT ]] || gen_cert
         [[ -n $REALITY_PVK && -n $REALITY_PBK ]] || gen_reality
         save_meta
@@ -803,6 +808,16 @@ valid_pass() {
     [[ $1 =~ ^[A-Za-z0-9._~-]{8,64}$ ]]
 }
 
+port_in_use() {
+    if command -v ss >/dev/null 2>&1; then
+        ss -ltn 2>/dev/null | awk '{print $4}' | grep -q ":$1$"
+    elif command -v netstat >/dev/null 2>&1; then
+        netstat -ltn 2>/dev/null | awk '{print $4}' | grep -q ":$1$"
+    else
+        return 1
+    fi
+}
+
 modify_menu() {
     local c v
     while :; do
@@ -822,8 +837,14 @@ modify_menu() {
             if ! valid_port "$v"; then
                 warn "端口无效"; pause; continue
             fi
+            if [[ $c == 1 && $v == "$HY2_PORT" ]] || [[ $c == 2 && $v == "$VLESS_PORT" ]]; then
+                ok "端口未改变"; pause; continue
+            fi
             if [[ $c == 1 && $v == "$VLESS_PORT" ]] || [[ $c == 2 && $v == "$HY2_PORT" ]]; then
                 warn "两个端口不能相同"; pause; continue
+            fi
+            if port_in_use "$v"; then
+                warn "端口 $v 已被占用"; pause; continue
             fi
             if [[ $c == 1 ]]; then HY2_PORT=$v; else VLESS_PORT=$v; fi
             save_meta
@@ -980,6 +1001,12 @@ argo_svc_start() {
     systemd) systemctl start sb-argo.service >/dev/null 2>&1 ;;
     openrc) rc-service sb-argo start >/dev/null 2>&1 ;;
     esac
+    sleep 2
+    if ! argo_running; then
+        warn "cloudflared 启动失败"
+        [[ -f $ARGO_LOG ]] && tail -n 20 "$ARGO_LOG"
+        return 1
+    fi
 }
 
 argo_svc_stop() {
@@ -1041,6 +1068,7 @@ argo_fixed() {
     [[ $service == *://* ]] || service="http://localhost:$service"
     name="sb-$(tr '[:upper:]' '[:lower:]' <<<"$domain" | tr '.' '-')"
     name=${name:0:40}
+    name=${name%-}
     if ! "$ARGO_BIN" tunnel list 2>/dev/null | awk '{print $2}' | grep -qx "$name"; then
         "$ARGO_BIN" tunnel create "$name" >/dev/null || {
             warn "创建隧道失败"
@@ -1060,6 +1088,10 @@ argo_fixed() {
             return 1
         }
         uuid=$("$ARGO_BIN" tunnel list 2>/dev/null | awk -v n="$name" '$2==n{print $1; exit}')
+        [[ $uuid ]] || {
+            warn "重建隧道失败"
+            return 1
+        }
         [[ -f /root/.cloudflared/$uuid.json ]] || {
             warn "隧道凭据缺失"
             return 1
@@ -1080,8 +1112,12 @@ ingress:
 EOF
     chmod 600 "$ARGO_CFG"
     argo_service
-    argo_svc_start
-    ok "固定隧道已启动: https://$domain"
+    if argo_svc_start; then
+        ok "固定隧道已启动: https://$domain"
+    else
+        warn "固定隧道启动失败"
+        return 1
+    fi
 }
 
 argo_status() {
@@ -1116,8 +1152,10 @@ argo_delete_tunnel() {
     read -rp "要删除的隧道名称: " name
     [[ -n $name ]] || return
     confirm "确认删除隧道 $name？" || return
+    argo_svc_stop
     "$ARGO_BIN" tunnel cleanup "$name" >/dev/null 2>&1
     "$ARGO_BIN" tunnel delete "$name" >/dev/null 2>&1
+    rm -f "$ARGO_CFG"
     ok "已删除隧道: $name"
 }
 
@@ -1137,7 +1175,7 @@ argo_uninstall() {
     esac
     [[ -f $ARGO_PID ]] && kill "$(cat "$ARGO_PID")" 2>/dev/null
     pkill -f "$ARGO_BIN" 2>/dev/null
-    rm -f "$ARGO_BIN" "$ARGO_CFG" "$ARGO_LOG" "$ARGO_PID"
+    rm -f "$ARGO_BIN" "$ARGO_CFG" "$ARGO_LOG" "$ARGO_PID" /run/sb-argo.pid
     rm -rf /root/.cloudflared /etc/cloudflared
     ok "Argo 已卸载"
 }
@@ -1194,13 +1232,10 @@ delete_all() {
     pkill -f "$ARGO_BIN" 2>/dev/null
     sleep 1
 
-    rm -f "$SB_BIN" /usr/bin/sb
+    remove_old_shortcuts
+    rm -f "$SB_BIN" /usr/bin/sb /run/sb.pid /run/sb-argo.pid
     rm -rf "$SB_DIR" "$SB_LOG" /root/.cloudflared /etc/cloudflared
     rm -rf /root/.cache/cloudflared
-
-    if [[ -f /root/.bashrc ]]; then
-        sed -i '/alias sb=/d;/alias sing-box=/d;/alias suoha=/d' /root/.bashrc 2>/dev/null
-    fi
 
     echo
     ok "已彻底删除脚本及所有相关文件"
