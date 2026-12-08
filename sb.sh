@@ -6,6 +6,7 @@
 SB_VER="v1.1.0"
 SB_REPO="flyto23/sb"
 SB_RAW="https://raw.githubusercontent.com/${SB_REPO}/main/sb.sh"
+SB_API="https://api.github.com/repos/${SB_REPO}/contents/sb.sh?ref=main"
 SB_CORE_FALLBACK="v1.14.8"
 
 SB_DIR="${SB_DIR:-/etc/sb}"
@@ -149,6 +150,18 @@ http_get() {
     fi
 }
 
+fetch_script() {
+    # 优先走 GitHub API 原始内容，避免 raw 分支缓存；失败时回退 raw
+    local out=$1
+    if curl -fsSL --retry 2 --connect-timeout 15 \
+        -H "Accept: application/vnd.github.raw" \
+        -H "User-Agent: sb-script" \
+        "$SB_API" -o "$out"; then
+        return 0
+    fi
+    curl -fsSL --retry 3 --connect-timeout 15 -o "$out" "${SB_RAW}?v=$(date +%s)"
+}
+
 latest_core_ver() {
     local v
     v=$(http_get "https://api.github.com/repos/SagerNet/sing-box/releases/latest" 2>/dev/null |
@@ -197,7 +210,7 @@ install_self() {
         src=$(readlink -f "$0" 2>/dev/null || echo "$0")
     else
         tmp=$(mktemp) || err "mktemp 失败"
-        http_get "${SB_RAW}?v=$(date +%s)" "$tmp" || {
+        fetch_script "$tmp" || {
             rm -f "$tmp"
             err "下载脚本失败: $SB_RAW"
         }
@@ -786,7 +799,7 @@ do_install() {
 update_script() {
     local tmp="$SB_DIR/.sb.new"
     info "检查更新..."
-    if ! http_get "${SB_RAW}?v=$(date +%s)" "$tmp"; then
+    if ! fetch_script "$tmp"; then
         rm -f "$tmp"
         warn "下载失败，请检查网络"
         return 1
