@@ -3,7 +3,7 @@
 # Author: flyto23
 # License: GPL-3.0
 
-SB_VER="v1.2.0"
+SB_VER="v1.3.0"
 SB_REPO="flyto23/sb"
 SB_RAW="https://raw.githubusercontent.com/${SB_REPO}/main/sb.sh"
 SB_API="https://api.github.com/repos/${SB_REPO}/contents/sb.sh?ref=main"
@@ -645,8 +645,35 @@ show_result() {
 }
 
 # ---------------------------------------------------------------- 服务
+proc_running() {
+    local exe=$1 pid real
+    for pid in $(pgrep -f "$exe" 2>/dev/null); do
+        [[ -d /proc/$pid ]] || continue
+        real=$(readlink "/proc/$pid/exe" 2>/dev/null) || continue
+        real=${real% (deleted)}
+        [[ $real == "$exe" ]] && return 0
+    done
+    return 1
+}
+
+kill_by_exe() {
+    local exe=$1 sig=${2:-TERM} pid real
+    for pid in $(pgrep -f "$exe" 2>/dev/null); do
+        [[ -d /proc/$pid ]] || continue
+        real=$(readlink "/proc/$pid/exe" 2>/dev/null) || continue
+        real=${real% (deleted)}
+        [[ $real == "$exe" ]] && kill -s "$sig" "$pid" 2>/dev/null
+    done
+}
+
 is_running() {
-    pgrep -f "$SB_CORE run -c $SB_CONFIG" >/dev/null 2>&1
+    if [[ $INIT == systemd ]] && systemctl is-active --quiet sb.service 2>/dev/null; then
+        return 0
+    fi
+    if [[ $INIT == openrc ]] && rc-service sb status >/dev/null 2>&1; then
+        return 0
+    fi
+    proc_running "$SB_CORE"
 }
 
 wait_running() {
@@ -658,27 +685,63 @@ wait_running() {
     return 1
 }
 
+port_check_available() {
+    command -v ss >/dev/null 2>&1 || command -v netstat >/dev/null 2>&1
+}
+
+port_listening() {
+    local proto=$1 port=$2 flag
+    [[ $proto == udp ]] && flag="-lun" || flag="-ltn"
+    if command -v ss >/dev/null 2>&1; then
+        ss "$flag" 2>/dev/null | awk -v p=":$port" '$4 ~ p"$" {found=1} END{exit !found}'
+    elif command -v netstat >/dev/null 2>&1; then
+        netstat "$flag" 2>/dev/null | awk -v p=":$port" '$4 ~ p"$" {found=1} END{exit !found}'
+    else
+        return 1
+    fi
+}
+
 wait_ports() {
     local i
+    port_check_available || return 0
     for ((i = 0; i < 10; i++)); do
-        if command -v ss >/dev/null 2>&1; then
-            ss -lun >/dev/null 2>&1 || return 0
-            if ss -lun 2>/dev/null | awk '{print $4}' | grep -q ":$HY2_PORT\$" &&
-                ss -ltn 2>/dev/null | awk '{print $4}' | grep -q ":$VLESS_PORT\$"; then
-                return 0
-            fi
-        elif command -v netstat >/dev/null 2>&1; then
-            netstat -lun >/dev/null 2>&1 || return 0
-            if netstat -lun 2>/dev/null | awk '{print $4}' | grep -q ":$HY2_PORT\$" &&
-                netstat -ltn 2>/dev/null | awk '{print $4}' | grep -q ":$VLESS_PORT\$"; then
-                return 0
-            fi
-        else
+        if port_listening udp "$HY2_PORT" && port_listening tcp "$VLESS_PORT"; then
             return 0
         fi
         sleep 1
     done
     return 1
+}
+
+unit_ctl() {
+    local action=$1 name=$2
+    case $INIT in
+    systemd)
+        systemctl "$action" "${name}.service" >/dev/null 2>&1
+        ;;
+    openrc)
+        case $action in
+        enable) rc-update add "$name" default >/dev/null 2>&1 ;;
+        disable) rc-update del "$name" default >/dev/null 2>&1 ;;
+        *) rc-service "$name" "$action" >/dev/null 2>&1 ;;
+        esac
+        ;;
+    esac
+}
+
+unit_remove() {
+    local name=$1
+    unit_ctl stop "$name"
+    unit_ctl disable "$name"
+    case $INIT in
+    systemd)
+        rm -f "/etc/systemd/system/${name}.service"
+        systemctl daemon-reload >/dev/null 2>&1
+        ;;
+    openrc)
+        rm -f "/etc/init.d/${name}"
+        ;;
+    esac
 }
 
 install_service() {
@@ -704,7 +767,7 @@ PrivateTmp=true
 WantedBy=multi-user.target
 EOF
         systemctl daemon-reload
-        systemctl enable sb.service >/dev/null 2>&1
+        unit_ctl enable sb
         ;;
     openrc)
         cat >/etc/init.d/sb <<EOF
@@ -728,16 +791,13 @@ depend() {
 }
 EOF
         chmod +x /etc/init.d/sb
-        rc-update add sb default >/dev/null 2>&1
+        unit_ctl enable sb
         ;;
     esac
 }
 
 svc_start() {
-    case $INIT in
-    systemd) systemctl start sb.service >/dev/null 2>&1 ;;
-    openrc) rc-service sb start >/dev/null 2>&1 ;;
-    esac
+    unit_ctl start sb
     if ! wait_running || ! wait_ports; then
         warn "sing-box 启动未就绪"
         [[ -f $SB_LOG/access.log ]] && tail -n 20 "$SB_LOG/access.log"
@@ -748,10 +808,7 @@ svc_start() {
 
 svc_restart() {
     if is_running; then
-        case $INIT in
-        systemd) systemctl restart sb.service >/dev/null 2>&1 ;;
-        openrc) rc-service sb restart >/dev/null 2>&1 ;;
-        esac
+        unit_ctl restart sb
     else
         svc_start
         return
@@ -864,18 +921,18 @@ valid_pass() {
     [[ $1 =~ ^[A-Za-z0-9._~-]{8,64}$ ]]
 }
 
-port_in_use() {
-    if command -v ss >/dev/null 2>&1; then
-        ss -ltn 2>/dev/null | awk '{print $4}' | grep -q ":$1$"
-    elif command -v netstat >/dev/null 2>&1; then
-        netstat -ltn 2>/dev/null | awk '{print $4}' | grep -q ":$1$"
+commit_change() {
+    save_meta
+    if apply_config; then
+        ok "已修改并重启"
     else
-        return 1
+        warn "应用失败，请检查配置或日志"
     fi
+    pause
 }
 
 change_port() {
-    local var=$1 other=$2 v
+    local var=$1 other=$2 proto=$3 v
     read -rp "新端口: " v
     if ! valid_port "$v"; then
         warn "端口无效"; pause; return
@@ -887,13 +944,11 @@ change_port() {
     if [[ $v == "$other" ]]; then
         warn "两个端口不能相同"; pause; return
     fi
-    if port_in_use "$v"; then
+    if port_listening "$proto" "$v"; then
         warn "端口 $v 已被占用"; pause; return
     fi
     printf -v "$var" '%s' "$v"
-    save_meta
-    if apply_config; then ok "已修改并重启"; else warn "应用失败"; fi
-    pause
+    commit_change
 }
 
 change_pass() {
@@ -903,9 +958,7 @@ change_pass() {
         warn "密码格式不正确"; pause; return
     fi
     HY2_PASS=$v
-    save_meta
-    if apply_config; then ok "已修改并重启"; else warn "应用失败"; fi
-    pause
+    commit_change
 }
 
 change_uuid() {
@@ -915,9 +968,7 @@ change_uuid() {
         warn "UUID 格式不正确"; pause; return
     fi
     VLESS_UUID=$v
-    save_meta
-    if apply_config; then ok "已修改并重启"; else warn "应用失败"; fi
-    pause
+    commit_change
 }
 
 change_sni() {
@@ -928,9 +979,7 @@ change_sni() {
     fi
     printf -v "$var" '%s' "$v"
     [[ $need_cert == 1 ]] && gen_cert
-    save_meta
-    if apply_config; then ok "已修改并重启"; else warn "应用失败"; fi
-    pause
+    commit_change
 }
 
 modify_hy2() {
@@ -945,7 +994,7 @@ modify_hy2() {
         printf '  %s[0]%s 返回\n\n' "$C_GREEN" "$C_END"
         read -rp "请选择: " c
         case $c in
-        1) change_port HY2_PORT "$VLESS_PORT" ;;
+        1) change_port HY2_PORT "$VLESS_PORT" udp ;;
         2) change_pass ;;
         3) change_sni HY2_SNI SNI 1 ;;
         0 | "") return ;;
@@ -965,7 +1014,7 @@ modify_vless() {
         printf '  %s[0]%s 返回\n\n' "$C_GREEN" "$C_END"
         read -rp "请选择: " c
         case $c in
-        1) change_port VLESS_PORT "$HY2_PORT" ;;
+        1) change_port VLESS_PORT "$HY2_PORT" tcp ;;
         2) change_uuid ;;
         3) change_sni REALITY_SNI SNI 0 ;;
         0 | "") return ;;
@@ -1094,7 +1143,7 @@ RestartSec=5
 WantedBy=multi-user.target
 EOF
         systemctl daemon-reload
-        systemctl enable sb-argo.service >/dev/null 2>&1
+        unit_ctl enable sb-argo
         ;;
     openrc)
         cat >/etc/init.d/sb-argo <<EOF
@@ -1116,16 +1165,13 @@ depend() {
 }
 EOF
         chmod +x /etc/init.d/sb-argo
-        rc-update add sb-argo default >/dev/null 2>&1
+        unit_ctl enable sb-argo
         ;;
     esac
 }
 
 argo_svc_start() {
-    case $INIT in
-    systemd) systemctl start sb-argo.service >/dev/null 2>&1 ;;
-    openrc) rc-service sb-argo start >/dev/null 2>&1 ;;
-    esac
+    unit_ctl start sb-argo
     sleep 2
     if ! argo_running; then
         warn "cloudflared 启动失败"
@@ -1135,10 +1181,7 @@ argo_svc_start() {
 }
 
 argo_svc_stop() {
-    case $INIT in
-    systemd) systemctl stop sb-argo.service >/dev/null 2>&1 ;;
-    openrc) rc-service sb-argo stop >/dev/null 2>&1 ;;
-    esac
+    unit_ctl stop sb-argo
 }
 
 argo_quick() {
@@ -1305,20 +1348,10 @@ argo_uninstall() {
     clear_screen
     section_header "卸载 Argo"
     confirm "卸载 Argo（保留节点）？" || return
-    argo_svc_stop
-    case $INIT in
-    systemd)
-        systemctl disable sb-argo.service >/dev/null 2>&1
-        rm -f /etc/systemd/system/sb-argo.service
-        systemctl daemon-reload >/dev/null 2>&1
-        ;;
-    openrc)
-        rc-update del sb-argo default >/dev/null 2>&1
-        rm -f /etc/init.d/sb-argo
-        ;;
-    esac
-    [[ -f $ARGO_PID ]] && kill "$(cat "$ARGO_PID")" 2>/dev/null
-    pkill -f "$ARGO_BIN" 2>/dev/null
+    unit_remove sb-argo
+    kill_by_exe "$ARGO_BIN" TERM
+    sleep 1
+    kill_by_exe "$ARGO_BIN" KILL
     rm -f "$ARGO_BIN" "$ARGO_CFG" "$ARGO_LOG" "$ARGO_PID" /run/sb-argo.pid
     rm -rf /root/.cloudflared /etc/cloudflared
     ok "Argo 已卸载"
@@ -1358,30 +1391,19 @@ delete_all() {
         return
     }
 
-    case $INIT in
-    systemd)
-        systemctl stop sb.service sb-argo.service >/dev/null 2>&1
-        systemctl disable sb.service sb-argo.service >/dev/null 2>&1
-        rm -f /etc/systemd/system/sb.service /etc/systemd/system/sb-argo.service
-        systemctl daemon-reload >/dev/null 2>&1
-        ;;
-    openrc)
-        rc-service sb stop >/dev/null 2>&1
-        rc-service sb-argo stop >/dev/null 2>&1
-        rc-update del sb default >/dev/null 2>&1
-        rc-update del sb-argo default >/dev/null 2>&1
-        rm -f /etc/init.d/sb /etc/init.d/sb-argo
-        ;;
-    esac
+    unit_remove sb
+    unit_remove sb-argo
 
-    pkill -f "$SB_CORE" 2>/dev/null
-    pkill -f "$ARGO_BIN" 2>/dev/null
+    kill_by_exe "$SB_CORE" TERM
+    kill_by_exe "$ARGO_BIN" TERM
     for ((i = 0; i < 5; i++)); do
-        pgrep -f "$SB_CORE" >/dev/null 2>&1 || break
+        if ! proc_running "$SB_CORE" && ! proc_running "$ARGO_BIN"; then
+            break
+        fi
         sleep 1
     done
-    pkill -9 -f "$SB_CORE" 2>/dev/null
-    pkill -9 -f "$ARGO_BIN" 2>/dev/null
+    kill_by_exe "$SB_CORE" KILL
+    kill_by_exe "$ARGO_BIN" KILL
     sleep 1
 
     remove_old_shortcuts
