@@ -227,7 +227,8 @@ clean_alias_file() {
 }
 
 shortcut_hint() {
-    echo "提示: 若当前终端仍提示旧命令，请执行: unalias sb 2>/dev/null; hash -r"
+    echo "提示: 若当前终端仍提示旧命令，请执行:"
+    echo "      unalias sb 2>/dev/null; unset -f sb 2>/dev/null; hash -r"
     echo "      或重新登录 SSH。"
 }
 
