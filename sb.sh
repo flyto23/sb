@@ -3,7 +3,7 @@
 # Author: flyto23
 # License: GPL-3.0
 
-SB_VER="v1.1.0"
+SB_VER="v1.2.0"
 SB_REPO="flyto23/sb"
 SB_RAW="https://raw.githubusercontent.com/${SB_REPO}/main/sb.sh"
 SB_API="https://api.github.com/repos/${SB_REPO}/contents/sb.sh?ref=main"
@@ -237,12 +237,6 @@ clean_alias_file() {
         -e '/^[[:space:]]*alias[[:space:]]\+sing-box=/d' \
         -e '/^[[:space:]]*alias[[:space:]]\+suoha=/d' \
         "$f" 2>/dev/null
-}
-
-shortcut_hint() {
-    echo "提示: 若当前终端仍提示旧命令，请执行:"
-    echo "      unalias sb 2>/dev/null; unset -f sb 2>/dev/null; hash -r"
-    echo "      或重新登录 SSH。"
 }
 
 remove_old_shortcuts() {
@@ -792,7 +786,6 @@ do_install() {
 
     ok "安装完成"
     show_result
-    shortcut_hint
 }
 
 # ---------------------------------------------------------------- 菜单功能
@@ -820,7 +813,6 @@ update_script() {
     ln -sf "$SB_DIR/sb.sh" "$SB_BIN"
     remove_old_shortcuts
     ok "脚本已更新，重新输入 sb 生效"
-    shortcut_hint
 }
 
 show_info() {
@@ -921,11 +913,12 @@ modify_hy2() {
     local c
     while :; do
         clear_screen
-        echo "Hysteria2 配置"
-        echo "1. 端口 ($HY2_PORT/udp)"
-        echo "2. 密码"
-        echo "3. SNI ($HY2_SNI)"
-        echo "0. 返回"
+        section_header "Hysteria2" "配置"
+        printf '  %s[1]%s 端口  %s/udp\n' "$C_GREEN" "$C_END" "$HY2_PORT"
+        printf '  %s[2]%s 密码\n' "$C_GREEN" "$C_END"
+        printf '  %s[3]%s SNI   %s\n' "$C_GREEN" "$C_END" "$HY2_SNI"
+        printf '%s------------------------------------------------%s\n' "$C_GREY" "$C_END"
+        printf '  %s[0]%s 返回\n\n' "$C_GREEN" "$C_END"
         read -rp "请选择: " c
         case $c in
         1) change_port HY2_PORT "$VLESS_PORT" ;;
@@ -940,11 +933,12 @@ modify_vless() {
     local c
     while :; do
         clear_screen
-        echo "VLESS-REALITY 配置"
-        echo "1. 端口 ($VLESS_PORT/tcp)"
-        echo "2. UUID"
-        echo "3. SNI ($REALITY_SNI)"
-        echo "0. 返回"
+        section_header "VLESS-REALITY" "配置"
+        printf '  %s[1]%s 端口  %s/tcp\n' "$C_GREEN" "$C_END" "$VLESS_PORT"
+        printf '  %s[2]%s UUID\n' "$C_GREEN" "$C_END"
+        printf '  %s[3]%s SNI   %s\n' "$C_GREEN" "$C_END" "$REALITY_SNI"
+        printf '%s------------------------------------------------%s\n' "$C_GREY" "$C_END"
+        printf '  %s[0]%s 返回\n\n' "$C_GREEN" "$C_END"
         read -rp "请选择: " c
         case $c in
         1) change_port VLESS_PORT "$HY2_PORT" ;;
@@ -959,10 +953,11 @@ modify_menu() {
     local c
     while :; do
         clear_screen
-        echo "修改配置"
-        echo "1. Hysteria2 ($HY2_PORT/udp)"
-        echo "2. VLESS-REALITY ($VLESS_PORT/tcp)"
-        echo "0. 返回"
+        section_header "修改配置"
+        printf '  %s[1]%s Hysteria2      %s/udp\n' "$C_GREEN" "$C_END" "$HY2_PORT"
+        printf '  %s[2]%s VLESS-REALITY  %s/tcp\n' "$C_GREEN" "$C_END" "$VLESS_PORT"
+        printf '%s------------------------------------------------%s\n' "$C_GREY" "$C_END"
+        printf '  %s[0]%s 返回\n\n' "$C_GREEN" "$C_END"
         read -rp "请选择: " c
         case $c in
         1) modify_hy2 ;;
@@ -1022,6 +1017,37 @@ argo_install() {
 
 argo_running() {
     pgrep -f "$ARGO_BIN.*tunnel" >/dev/null 2>&1
+}
+
+argo_state() {
+    if [[ ! -x $ARGO_BIN ]]; then
+        printf '%s○ 未安装%s' "$C_GREY" "$C_END"
+    elif argo_running; then
+        printf '%s● 运行中%s' "$C_GREEN" "$C_END"
+    else
+        printf '%s● 未运行%s' "$C_RED" "$C_END"
+    fi
+}
+
+argo_domain() {
+    local d
+    if [[ -f $ARGO_CFG ]]; then
+        d=$(awk '/^[[:space:]]*-[[:space:]]*hostname:/{print $3; exit}' "$ARGO_CFG")
+        if [[ -n $d ]]; then
+            printf '%s' "$d"
+            return
+        fi
+    fi
+    printf '未配置'
+}
+
+argo_header() {
+    printf '\n%s================================================%s\n' "$C_CYAN" "$C_END"
+    printf '  %s%sArgo 管理%s  %s·%s  Cloudflare Tunnel\n' \
+        "$C_BOLD" "$C_CYAN" "$C_END" "$C_GREY" "$C_END"
+    printf '  cloudflared: %s\n' "$(argo_state)"
+    printf '  固定隧道: %s\n' "$(argo_domain)"
+    printf '%s================================================%s\n' "$C_CYAN" "$C_END"
 }
 
 argo_service() {
@@ -1092,6 +1118,7 @@ argo_svc_stop() {
 }
 
 argo_quick() {
+    section_header "快速隧道"
     argo_install || return 1
     local p url i
     read -rp "本地 HTTP 端口 [8080]: " p
@@ -1122,6 +1149,7 @@ argo_quick() {
 }
 
 argo_fixed() {
+    section_header "固定隧道"
     argo_install || return 1
     local domain service name uuid
     [[ -f /root/.cloudflared/cert.pem ]] || {
@@ -1196,24 +1224,34 @@ EOF
 }
 
 argo_status() {
-    argo_install || return 1
-    if argo_running; then
-        echo -e "cloudflared: ${C_GREEN}运行中${C_END}"
-    else
-        echo -e "cloudflared: ${C_RED}未运行${C_END}"
+    clear_screen
+    section_header "Argo 状态"
+    if [[ ! -x $ARGO_BIN ]]; then
+        warn "cloudflared 未安装"
+        pause
+        return
     fi
+    printf '  cloudflared: %s\n' "$(argo_state)"
+    printf '  固定隧道: %s\n\n' "$(argo_domain)"
     "$ARGO_BIN" tunnel list 2>/dev/null
-    echo
-    echo "1. 启动  2. 停止  3. 重启  0. 返回"
+    printf '\n%s------------------------------------------------%s\n' "$C_GREY" "$C_END"
+    printf '  %s[1]%s 启动   %s[2]%s 停止   %s[3]%s 重启\n' \
+        "$C_GREEN" "$C_END" "$C_GREEN" "$C_END" "$C_GREEN" "$C_END"
+    printf '  %s[0]%s 返回\n\n' "$C_GREEN" "$C_END"
     local a
     read -rp "请选择: " a
     case $a in
-    1) argo_svc_start ;;
-    2) argo_svc_stop ;;
+    1)
+        if argo_svc_start; then ok "已启动"; fi
+        ;;
+    2)
+        argo_svc_stop
+        ok "已停止"
+        ;;
     3)
         argo_svc_stop
         sleep 1
-        argo_svc_start
+        if argo_svc_start; then ok "已重启"; fi
         ;;
     0 | "") return ;;
     esac
@@ -1221,7 +1259,13 @@ argo_status() {
 }
 
 argo_delete_tunnel() {
-    argo_install || return 1
+    clear_screen
+    section_header "删除 Argo 隧道"
+    if [[ ! -x $ARGO_BIN ]]; then
+        warn "cloudflared 未安装"
+        pause
+        return
+    fi
     "$ARGO_BIN" tunnel list 2>/dev/null
     local name
     read -rp "要删除的隧道名称: " name
@@ -1235,6 +1279,8 @@ argo_delete_tunnel() {
 }
 
 argo_uninstall() {
+    clear_screen
+    section_header "卸载 Argo"
     confirm "卸载 Argo（保留节点）？" || return
     argo_svc_stop
     case $INIT in
@@ -1259,13 +1305,14 @@ argo_menu() {
     local c
     while :; do
         clear_screen
-        echo "Argo 管理"
-        echo "1. 快速隧道"
-        echo "2. 固定隧道"
-        echo "3. 隧道状态/启停"
-        echo "4. 删除隧道"
-        echo "5. 卸载 Argo"
-        echo "0. 返回"
+        argo_header
+        printf '  %s[1]%s 快速隧道      %s[2]%s 固定隧道\n' \
+            "$C_GREEN" "$C_END" "$C_GREEN" "$C_END"
+        printf '  %s[3]%s 状态/启停     %s[4]%s 删除隧道\n' \
+            "$C_GREEN" "$C_END" "$C_GREEN" "$C_END"
+        printf '  %s[5]%s 卸载 Argo\n' "$C_GREEN" "$C_END"
+        printf '%s------------------------------------------------%s\n' "$C_GREY" "$C_END"
+        printf '  %s[0]%s 返回主菜单\n\n' "$C_GREEN" "$C_END"
         read -rp "请选择: " c
         case $c in
         1) argo_quick; pause ;;
@@ -1343,16 +1390,24 @@ menu_header() {
     printf '%s================================================%s\n' "$C_CYAN" "$C_END"
 }
 
+section_header() {
+    local title=$1 sub=${2:-}
+    printf '\n%s------------------------------------------------%s\n' "$C_CYAN" "$C_END"
+    printf '  %s%s%s' "$C_BOLD" "$title" "$C_END"
+    [[ -n $sub ]] && printf '  %s%s%s' "$C_GREY" "$sub" "$C_END"
+    printf '\n%s------------------------------------------------%s\n' "$C_CYAN" "$C_END"
+}
+
 menu() {
     local c
     while :; do
         clear_screen
         menu_header
-        printf '  %s[1]%s 更新脚本      %s[2]%s 配置信息\n' \
+        printf '  %s[1]%s 更新脚本        %s[4]%s 重新生成配置\n' \
             "$C_GREEN" "$C_END" "$C_GREEN" "$C_END"
-        printf '  %s[3]%s 修改配置      %s[4]%s 重新生成配置\n' \
+        printf '  %s[2]%s 配置信息        %s[5]%s Argo 管理\n' \
             "$C_GREEN" "$C_END" "$C_GREEN" "$C_END"
-        printf '  %s[5]%s Argo 管理\n' "$C_GREEN" "$C_END"
+        printf '  %s[3]%s 修改配置\n' "$C_GREEN" "$C_END"
         printf '%s------------------------------------------------%s\n' "$C_GREY" "$C_END"
         printf '  %s[88]%s 删除脚本      %s[0]%s 退出脚本\n\n' \
             "$C_RED" "$C_END" "$C_GREEN" "$C_END"
@@ -1384,7 +1439,6 @@ main() {
     esac
     if [[ ! -f $SB_META || ! -x $SB_CORE ]]; then
         do_install
-        echo "安装完成，输入 sb 进入主菜单。"
         return
     fi
     detect_pm
