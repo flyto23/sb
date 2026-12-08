@@ -14,7 +14,7 @@
 需 root 运行。
 
 ```bash
-bash <(curl -fsSL https://raw.githubusercontent.com/flyto23/sb/main/sb.sh)
+bash <(curl -fsSL "https://raw.githubusercontent.com/flyto23/sb/main/sb.sh?v=$(date +%s)")
 ```
 
 Alpine 系统请先安装 bash：

@@ -197,7 +197,7 @@ install_self() {
         src=$(readlink -f "$0" 2>/dev/null || echo "$0")
     else
         tmp=$(mktemp) || err "mktemp 失败"
-        http_get "$SB_RAW" "$tmp" || {
+        http_get "${SB_RAW}?v=$(date +%s)" "$tmp" || {
             rm -f "$tmp"
             err "下载脚本失败: $SB_RAW"
         }
@@ -786,7 +786,7 @@ do_install() {
 update_script() {
     local tmp="$SB_DIR/.sb.new"
     info "检查更新..."
-    if ! http_get "$SB_RAW" "$tmp"; then
+    if ! http_get "${SB_RAW}?v=$(date +%s)" "$tmp"; then
         rm -f "$tmp"
         warn "下载失败，请检查网络"
         return 1
