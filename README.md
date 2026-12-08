@@ -29,6 +29,24 @@ apk add bash curl
 sb
 ```
 
+## 升级 / 修复
+
+如果已经安装旧版本，或 `sb` 仍指向旧命令，执行下面命令重新安装脚本本身（会保留现有端口和节点凭据）：
+
+```bash
+bash <(curl -fsSL -H "Accept: application/vnd.github.raw" "https://api.github.com/repos/flyto23/sb/contents/sb.sh?ref=main") --install
+```
+
+完成后执行：
+
+```bash
+unalias sb 2>/dev/null
+unset -f sb 2>/dev/null
+hash -r
+```
+
+或直接重新登录 SSH。
+
 ## 主菜单
 
 ```text
