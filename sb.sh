@@ -152,8 +152,8 @@ latest_core_ver() {
 }
 
 install_core() {
-    local ver=${1:-$(latest_core_ver)}
-    local tmp url
+    local ver tmp url
+    ver=$(latest_core_ver)
     tmp=$(mktemp -d) || err "mktemp 失败"
     url="https://github.com/SagerNet/sing-box/releases/download/${ver}/sing-box-${ver#v}-linux-${ARCH}.tar.gz"
     info "下载 sing-box ${ver} ..."
