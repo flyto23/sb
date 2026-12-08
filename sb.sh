@@ -1263,7 +1263,6 @@ argo_delete_tunnel() {
     section_header "删除 Argo 隧道"
     if [[ ! -x $ARGO_BIN ]]; then
         warn "cloudflared 未安装"
-        pause
         return
     fi
     "$ARGO_BIN" tunnel list 2>/dev/null
