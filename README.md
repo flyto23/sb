@@ -42,7 +42,7 @@ sb
 ```
 
 - **2. 配置信息**：查看当前节点分享链接、文件位置和运行状态。
-- **3. 修改配置**：修改端口、Hysteria2 密码、VLESS UUID、REALITY SNI、Hysteria2 SNI，保存后自动重启。
+- **3. 修改配置**：按协议进入子菜单，分别修改 Hysteria2 的端口/密码/SNI，或 VLESS-REALITY 的端口/UUID/SNI，保存后自动重启。
 - **4. 重新生成配置**：重新生成密码、UUID、证书和 REALITY 密钥，端口保持不变。
 - **5. argo管理**：快速隧道、固定隧道、状态/启停、删除隧道、卸载 Argo。
 - **88. 删除脚本**：停止并删除服务、程序、配置、证书、日志、分享链接、Clash/Throne 文件和 Argo 文件，同时删除 `/usr/local/bin/sb` 及脚本自身。
@@ -78,6 +78,21 @@ vless://...
 ```
 
 Hysteria2 使用自签证书，客户端需要允许不安全连接；Clash 配置已设置 `skip-cert-verify: true`，Throne 配置已设置 `insecure: true`。
+
+## 常见问题
+
+### 输入 sb 提示 `/usr/local/bin/sing-box: No such file or directory`
+
+这是旧版脚本留在当前终端里的 shell 别名或旧软链接，不是新脚本的问题，**不需要把 sb.sh 放到 /root**。
+
+新脚本安装时会清理旧的 `sing-box`、`suoha`、`sb` 软链接和别名；如果当前终端在安装前已经加载过旧别名，执行：
+
+```bash
+unalias sb 2>/dev/null
+hash -r
+```
+
+或者直接重新登录 SSH。之后 `sb` 会指向 `/usr/local/bin/sb`。
 
 ## 防火墙
 

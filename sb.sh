@@ -3,7 +3,7 @@
 # Author: flyto23
 # License: GPL-3.0
 
-SB_VER="v1.0.0"
+SB_VER="v1.1.0"
 SB_REPO="flyto23/sb"
 SB_RAW="https://raw.githubusercontent.com/${SB_REPO}/main/sb.sh"
 SB_CORE_FALLBACK="v1.14.8"
@@ -35,10 +35,11 @@ if [[ -t 1 ]]; then
     C_GREEN=$'\033[32m'
     C_YELLOW=$'\033[33m'
     C_CYAN=$'\033[36m'
+    C_GREY=$'\033[90m'
     C_BOLD=$'\033[1m'
     C_END=$'\033[0m'
 else
-    C_RED='' C_GREEN='' C_YELLOW='' C_CYAN='' C_BOLD='' C_END=''
+    C_RED='' C_GREEN='' C_YELLOW='' C_CYAN='' C_GREY='' C_BOLD='' C_END=''
 fi
 
 err() {
@@ -53,6 +54,11 @@ warn() { echo -e "${C_YELLOW}$*${C_END}"; }
 pause() {
     echo
     read -rp "按回车继续..." _
+}
+
+clear_screen() {
+    [[ -t 1 ]] && clear 2>/dev/null
+    return 0
 }
 
 confirm() {
@@ -81,18 +87,18 @@ pkg_install() {
     [[ $PM ]] || err "未找到可用的包管理器"
     case $PM in
     apt-get)
-        apt-get update -qq
-        DEBIAN_FRONTEND=noninteractive apt-get install -y -qq "$@"
+        apt-get update -qq >/dev/null 2>&1
+        DEBIAN_FRONTEND=noninteractive apt-get install -y -qq "$@" >/dev/null 2>&1
         ;;
     dnf | yum)
-        "$PM" install -y "$@"
+        "$PM" install -y "$@" >/dev/null 2>&1
         ;;
     zypper)
-        zypper --non-interactive install -y "$@"
+        zypper --non-interactive install -y "$@" >/dev/null 2>&1
         ;;
     apk)
         apk update >/dev/null 2>&1
-        apk add "$@"
+        apk add "$@" >/dev/null 2>&1
         ;;
     esac
 }
@@ -137,7 +143,7 @@ http_get() {
     # http_get URL [输出文件]
     local url=$1 out=${2:-}
     if [[ $out ]]; then
-        curl -fL --retry 3 --connect-timeout 15 -o "$out" "$url"
+        curl -fsSL --retry 3 --connect-timeout 15 -o "$out" "$url"
     else
         curl -fsSL --retry 3 --connect-timeout 15 "$url"
     fi
@@ -203,9 +209,26 @@ install_self() {
     fi
     chmod 755 "$SB_DIR/sb.sh"
     mkdir -p /usr/local/bin
+    [[ -d $SB_BIN && ! -L $SB_BIN ]] && err "$SB_BIN 是目录，请先处理"
+    rm -f "$SB_BIN"
     ln -sf "$SB_DIR/sb.sh" "$SB_BIN"
     [[ -n $tmp ]] && rm -f "$tmp"
     return 0
+}
+
+clean_alias_file() {
+    local f=$1
+    [[ -f $f ]] || return 0
+    sed -i \
+        -e '/^[[:space:]]*alias[[:space:]]\+sb=/d' \
+        -e '/^[[:space:]]*alias[[:space:]]\+sing-box=/d' \
+        -e '/^[[:space:]]*alias[[:space:]]\+suoha=/d' \
+        "$f" 2>/dev/null
+}
+
+shortcut_hint() {
+    echo "提示: 若当前终端仍提示旧命令，请执行: unalias sb 2>/dev/null; hash -r"
+    echo "      或重新登录 SSH。"
 }
 
 remove_old_shortcuts() {
@@ -216,9 +239,9 @@ remove_old_shortcuts() {
             rm -f "$f"
         fi
     done
-    if [[ -f /root/.bashrc ]]; then
-        sed -i '/alias sb=/d;/alias sing-box=/d;/alias suoha=/d' /root/.bashrc 2>/dev/null
-    fi
+    for f in /root/.bashrc /root/.bash_profile /root/.bash_login /root/.profile /root/.zshrc; do
+        clean_alias_file "$f"
+    done
 }
 
 # ---------------------------------------------------------------- 公网 IP
@@ -755,6 +778,7 @@ do_install() {
 
     ok "安装完成"
     show_result
+    shortcut_hint
 }
 
 # ---------------------------------------------------------------- 菜单功能
@@ -778,8 +802,11 @@ update_script() {
     fi
     chmod 755 "$tmp"
     mv -f "$tmp" "$SB_DIR/sb.sh"
+    rm -f "$SB_BIN"
     ln -sf "$SB_DIR/sb.sh" "$SB_BIN"
+    remove_old_shortcuts
     ok "脚本已更新，重新输入 sb 生效"
+    shortcut_hint
 }
 
 show_info() {
@@ -818,80 +845,114 @@ port_in_use() {
     fi
 }
 
-modify_menu() {
-    local c v
+change_port() {
+    local var=$1 other=$2 v
+    read -rp "新端口: " v
+    if [[ $v == "${!var}" ]]; then
+        ok "端口未改变"; pause; return
+    fi
+    if ! valid_port "$v"; then
+        warn "端口无效"; pause; return
+    fi
+    if [[ $v == "$other" ]]; then
+        warn "两个端口不能相同"; pause; return
+    fi
+    if port_in_use "$v"; then
+        warn "端口 $v 已被占用"; pause; return
+    fi
+    printf -v "$var" '%s' "$v"
+    save_meta
+    if apply_config; then ok "已修改并重启"; else warn "应用失败"; fi
+    pause
+}
+
+change_pass() {
+    local v
+    read -rp "新密码（8-64 位字母数字/._~-）: " v
+    if ! valid_pass "$v"; then
+        warn "密码格式不正确"; pause; return
+    fi
+    HY2_PASS=$v
+    save_meta
+    if apply_config; then ok "已修改并重启"; else warn "应用失败"; fi
+    pause
+}
+
+change_uuid() {
+    local v
+    read -rp "新 UUID: " v
+    if ! valid_uuid "$v"; then
+        warn "UUID 格式不正确"; pause; return
+    fi
+    VLESS_UUID=$v
+    save_meta
+    if apply_config; then ok "已修改并重启"; else warn "应用失败"; fi
+    pause
+}
+
+change_sni() {
+    local var=$1 label=$2 need_cert=$3 v
+    read -rp "新 $label: " v
+    if ! valid_domain "$v"; then
+        warn "域名格式不正确"; pause; return
+    fi
+    printf -v "$var" '%s' "$v"
+    [[ $need_cert == 1 ]] && gen_cert
+    save_meta
+    if apply_config; then ok "已修改并重启"; else warn "应用失败"; fi
+    pause
+}
+
+modify_hy2() {
+    local c
     while :; do
-        clear 2>/dev/null || true
-        echo "修改配置"
-        echo "1. Hysteria2 端口 ($HY2_PORT)"
-        echo "2. VLESS-REALITY 端口 ($VLESS_PORT)"
-        echo "3. Hysteria2 密码"
-        echo "4. VLESS UUID"
-        echo "5. REALITY SNI ($REALITY_SNI)"
-        echo "6. Hysteria2 SNI ($HY2_SNI)"
+        clear_screen
+        echo "Hysteria2 配置"
+        echo "1. 端口 ($HY2_PORT/udp)"
+        echo "2. 密码"
+        echo "3. SNI ($HY2_SNI)"
         echo "0. 返回"
         read -rp "请选择: " c
         case $c in
-        1 | 2)
-            read -rp "新端口: " v
-            if ! valid_port "$v"; then
-                warn "端口无效"; pause; continue
-            fi
-            if [[ $c == 1 && $v == "$HY2_PORT" ]] || [[ $c == 2 && $v == "$VLESS_PORT" ]]; then
-                ok "端口未改变"; pause; continue
-            fi
-            if [[ $c == 1 && $v == "$VLESS_PORT" ]] || [[ $c == 2 && $v == "$HY2_PORT" ]]; then
-                warn "两个端口不能相同"; pause; continue
-            fi
-            if port_in_use "$v"; then
-                warn "端口 $v 已被占用"; pause; continue
-            fi
-            if [[ $c == 1 ]]; then HY2_PORT=$v; else VLESS_PORT=$v; fi
-            save_meta
-            if apply_config; then ok "已修改并重启"; else warn "应用失败"; fi
-            pause
-            ;;
-        3)
-            read -rp "新密码（8-64 位字母数字）: " v
-            if ! valid_pass "$v"; then
-                warn "密码格式不正确"; pause; continue
-            fi
-            HY2_PASS=$v
-            save_meta
-            if apply_config; then ok "已修改并重启"; else warn "应用失败"; fi
-            pause
-            ;;
-        4)
-            read -rp "新 UUID: " v
-            if ! valid_uuid "$v"; then
-                warn "UUID 格式不正确"; pause; continue
-            fi
-            VLESS_UUID=$v
-            save_meta
-            if apply_config; then ok "已修改并重启"; else warn "应用失败"; fi
-            pause
-            ;;
-        5)
-            read -rp "新 REALITY SNI: " v
-            if ! valid_domain "$v"; then
-                warn "域名格式不正确"; pause; continue
-            fi
-            REALITY_SNI=$v
-            save_meta
-            if apply_config; then ok "已修改并重启"; else warn "应用失败"; fi
-            pause
-            ;;
-        6)
-            read -rp "新 Hysteria2 SNI: " v
-            if ! valid_domain "$v"; then
-                warn "域名格式不正确"; pause; continue
-            fi
-            HY2_SNI=$v
-            gen_cert
-            save_meta
-            if apply_config; then ok "已修改并重启"; else warn "应用失败"; fi
-            pause
-            ;;
+        1) change_port HY2_PORT "$VLESS_PORT" ;;
+        2) change_pass ;;
+        3) change_sni HY2_SNI SNI 1 ;;
+        0 | "") return ;;
+        esac
+    done
+}
+
+modify_vless() {
+    local c
+    while :; do
+        clear_screen
+        echo "VLESS-REALITY 配置"
+        echo "1. 端口 ($VLESS_PORT/tcp)"
+        echo "2. UUID"
+        echo "3. SNI ($REALITY_SNI)"
+        echo "0. 返回"
+        read -rp "请选择: " c
+        case $c in
+        1) change_port VLESS_PORT "$HY2_PORT" ;;
+        2) change_uuid ;;
+        3) change_sni REALITY_SNI SNI 0 ;;
+        0 | "") return ;;
+        esac
+    done
+}
+
+modify_menu() {
+    local c
+    while :; do
+        clear_screen
+        echo "修改配置"
+        echo "1. Hysteria2 ($HY2_PORT/udp)"
+        echo "2. VLESS-REALITY ($VLESS_PORT/tcp)"
+        echo "0. 返回"
+        read -rp "请选择: " c
+        case $c in
+        1) modify_hy2 ;;
+        2) modify_vless ;;
         0 | "") return ;;
         esac
     done
@@ -1183,7 +1244,7 @@ argo_uninstall() {
 argo_menu() {
     local c
     while :; do
-        clear 2>/dev/null || true
+        clear_screen
         echo "Argo 管理"
         echo "1. 快速隧道"
         echo "2. 固定隧道"
@@ -1205,9 +1266,10 @@ argo_menu() {
 
 # ---------------------------------------------------------------- 删除
 delete_all() {
+    local ans
     echo -e "${C_RED}${C_BOLD}警告: 将删除脚本、节点配置、证书、服务、日志和 Argo 文件，且不可恢复。${C_END}"
-    read -rp "确认请输入 yes: " ans
-    [[ $ans == yes ]] || {
+    read -rp "确认删除? [y/N]: " ans
+    [[ $ans == [yY] ]] || {
         echo "已取消"
         return
     }
@@ -1243,18 +1305,37 @@ delete_all() {
 }
 
 # ---------------------------------------------------------------- 主菜单
+service_state() {
+    if is_running; then
+        printf '%s● 运行中%s' "$C_GREEN" "$C_END"
+    else
+        printf '%s● 已停止%s' "$C_RED" "$C_END"
+    fi
+}
+
+menu_header() {
+    printf '\n%s================================================%s\n' "$C_CYAN" "$C_END"
+    printf '  %s%ssb%s  %s·%s  sing-box %s\n' \
+        "$C_BOLD" "$C_CYAN" "$C_END" "$C_GREY" "$C_END" "$(core_ver)"
+    printf '  %sHysteria2%s %s/udp    %sVLESS-REALITY%s %s/tcp\n' \
+        "$C_GREEN" "$C_END" "$HY2_PORT" "$C_GREEN" "$C_END" "$VLESS_PORT"
+    printf '  服务: %s\n' "$(service_state)"
+    printf '%s================================================%s\n' "$C_CYAN" "$C_END"
+}
+
 menu() {
     local c
     while :; do
-        clear 2>/dev/null || true
-        echo "sb $SB_VER"
-        echo "1. 更新脚本"
-        echo "2. 配置信息"
-        echo "3. 修改配置"
-        echo "4. 重新生成配置"
-        echo "5. argo管理"
-        echo "88. 删除脚本"
-        echo "0. 退出脚本"
+        clear_screen
+        menu_header
+        printf '  %s[1]%s 更新脚本      %s[2]%s 配置信息\n' \
+            "$C_GREEN" "$C_END" "$C_GREEN" "$C_END"
+        printf '  %s[3]%s 修改配置      %s[4]%s 重新生成配置\n' \
+            "$C_GREEN" "$C_END" "$C_GREEN" "$C_END"
+        printf '  %s[5]%s Argo 管理\n' "$C_GREEN" "$C_END"
+        printf '%s------------------------------------------------%s\n' "$C_GREY" "$C_END"
+        printf '  %s[88]%s 删除脚本      %s[0]%s 退出脚本\n\n' \
+            "$C_RED" "$C_END" "$C_GREEN" "$C_END"
         read -rp "请选择: " c
         case $c in
         1) update_script; pause ;;
