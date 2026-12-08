@@ -1266,7 +1266,7 @@ argo_menu() {
 
 # ---------------------------------------------------------------- 删除
 delete_all() {
-    local ans
+    local ans i
     echo -e "${C_RED}${C_BOLD}警告: 将删除脚本、节点配置、证书、服务、日志和 Argo 文件，且不可恢复。${C_END}"
     read -rp "确认删除? [y/N]: " ans
     [[ $ans == [yY] ]] || {
@@ -1292,6 +1292,12 @@ delete_all() {
 
     pkill -f "$SB_CORE" 2>/dev/null
     pkill -f "$ARGO_BIN" 2>/dev/null
+    for ((i = 0; i < 5; i++)); do
+        pgrep -f "$SB_CORE" >/dev/null 2>&1 || break
+        sleep 1
+    done
+    pkill -9 -f "$SB_CORE" 2>/dev/null
+    pkill -9 -f "$ARGO_BIN" 2>/dev/null
     sleep 1
 
     remove_old_shortcuts
