@@ -2,7 +2,7 @@
 
 轻量级 sing-box 一键脚本，只保留 **Hysteria2** 与 **VLESS-REALITY** 两种协议，并内置 **Cloudflare Argo** 隧道管理。
 
-- 安装后自动生成 IPv4 / IPv6 节点
+- 安装后自动生成 IPv4 / IPv6 节点（服务器有公网 IPv6 时生成 V6）
 - Hysteria2 默认端口 `55201`（UDP）
 - VLESS-REALITY 默认端口 `55202`（TCP）
 - 输出分享链接、Clash YAML、Throne JSON
@@ -10,6 +10,8 @@
 - 只有 `sb` 一个快捷命令
 
 ## 一键安装
+
+需 root 运行。
 
 ```bash
 bash <(curl -fsSL https://raw.githubusercontent.com/flyto23/sb/main/sb.sh)
