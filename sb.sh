@@ -663,8 +663,8 @@ wait_ports() {
     for ((i = 0; i < 10; i++)); do
         if command -v ss >/dev/null 2>&1; then
             ss -lun >/dev/null 2>&1 || return 0
-            if ss -lun 2>/dev/null | grep -q ":$HY2_PORT\$" &&
-                ss -ltn 2>/dev/null | grep -q ":$VLESS_PORT\$"; then
+            if ss -lun 2>/dev/null | awk '{print $4}' | grep -q ":$HY2_PORT\$" &&
+                ss -ltn 2>/dev/null | awk '{print $4}' | grep -q ":$VLESS_PORT\$"; then
                 return 0
             fi
         elif command -v netstat >/dev/null 2>&1; then
